@@ -206,13 +206,23 @@ defmodule JSONPath do
   end
 
   defp escape_codepoints(string) do
-    string
-    |> String.replace("\\", "\\\\")
-    |> String.replace("\b", "\\b")
-    |> String.replace("\t", "\\t")
-    |> String.replace("\n", "\\n")
-    |> String.replace("\f", "\\f")
-    |> String.replace("\r", "\\r")
-    |> String.replace("'", "\\'")
+    string |> escape_codepoints([]) |> Enum.reverse() |> IO.iodata_to_binary()
   end
+
+  defp escape_codepoints(<<>>, acc), do: acc
+
+  defp escape_codepoints(<<char, rest::binary>>, acc) do
+    escape_codepoints(rest, [escape_char(char) | acc])
+  end
+
+  @compile {:inline, [escape_char: 1]}
+
+  defp escape_char(?\\), do: "\\\\"
+  defp escape_char(?\b), do: "\\b"
+  defp escape_char(?\t), do: "\\t"
+  defp escape_char(?\n), do: "\\n"
+  defp escape_char(?\f), do: "\\f"
+  defp escape_char(?\r), do: "\\r"
+  defp escape_char(?'), do: "\\'"
+  defp escape_char(char), do: <<char>>
 end

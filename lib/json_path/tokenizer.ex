@@ -6,6 +6,7 @@ defmodule JSONPath.Tokenizer do
   @selector_separators [?,, ?]]
   @number_codepoints [?e, ?E, ?., ?-, ?+] ++ Enum.to_list(?0..?9)
   @slice_codepoints [?-, ?:] ++ Enum.to_list(?0..?9)
+  @comparison_operators [:lt, :lte, :eq, :gte, :gt, :neq]
 
   defguardp is_quote(q) when q in [?', ?"]
   defguardp is_whitespace(s) when s in [?\s, ?\r, ?\n, ?\t, ?\f, ?\v]
@@ -70,18 +71,32 @@ defmodule JSONPath.Tokenizer do
   defp tokenize([?[ | rest], acc), do: tokenize(rest, [:lbracket | acc])
   defp tokenize([?] | rest], acc), do: tokenize(rest, [:rbracket | acc])
   defp tokenize([?( | rest], acc), do: tokenize(rest, [:lparen | acc])
-  defp tokenize([?) | rest], acc), do: tokenize(rest, [:rparen | acc])
+
+  # Reject parenthesized expressions on the right-hand side of a comparison operator
+  defp tokenize([?) | rest], acc) do
+    if before_lparen?(acc), do: paren_comparison_error(), else: tokenize(rest, [:rparen | acc])
+  end
+
   defp tokenize([?, | rest], acc), do: tokenize(rest, [:comma | acc])
   # Comparisons
-  defp tokenize([?=, ?= | rest], acc), do: tokenize(rest, [:eq | acc])
-  defp tokenize([?!, ?= | rest], acc), do: tokenize(rest, [:neq | acc])
-  defp tokenize([?>, ?= | rest], acc), do: tokenize(rest, [:gte | acc])
-  defp tokenize([?<, ?= | rest], acc), do: tokenize(rest, [:lte | acc])
-  defp tokenize([?> | rest], acc), do: tokenize(rest, [:gt | acc])
-  defp tokenize([?< | rest], acc), do: tokenize(rest, [:lt | acc])
+  defp tokenize([?=, ?= | rest], acc), do: tokenize_comparison(:eq, rest, acc)
+  defp tokenize([?!, ?= | rest], acc), do: tokenize_comparison(:neq, rest, acc)
+  defp tokenize([?>, ?= | rest], acc), do: tokenize_comparison(:gte, rest, acc)
+  defp tokenize([?<, ?= | rest], acc), do: tokenize_comparison(:lte, rest, acc)
+  defp tokenize([?> | rest], acc), do: tokenize_comparison(:gt, rest, acc)
+  defp tokenize([?< | rest], acc), do: tokenize_comparison(:lt, rest, acc)
   # Boolean operators. Short circuit behaviour is unspecified
   defp tokenize([?&, ?& | rest], acc), do: tokenize(rest, [:and | acc])
   defp tokenize([?|, ?| | rest], acc), do: tokenize(rest, [:or | acc])
+
+  defp tokenize([?! | _rest], [:not | _acc]) do
+    {:error,
+     %JSONPath.Error{
+       type: :invalid_expression,
+       message: "invalid double negation !!"
+     }}
+  end
+
   defp tokenize([?! | rest], acc), do: tokenize(rest, [:not | acc])
 
   ## Child selectors
@@ -191,6 +206,43 @@ defmodule JSONPath.Tokenizer do
        message: "unexpected sequence: #{to_string(rest)}"
      }}
   end
+
+  defp tokenize_comparison(op, rest, acc) do
+    if paren_wrapped_operand?(acc), do: paren_comparison_error(), else: tokenize(rest, [op | acc])
+  end
+
+  defp paren_comparison_error do
+    {:error,
+     %JSONPath.Error{
+       type: :invalid_expression,
+       message: "comparison expression cannot be wrapped in parenthesis"
+     }}
+  end
+
+  # Parenthesized expressions cannot be compared
+  defp paren_wrapped_operand?([:rparen | rest]) do
+    case find_before_lparen(rest) do
+      {:ok, [{:function, _} | _]} -> false
+      {:ok, _} -> true
+      {:error, _} -> false
+    end
+  end
+
+  defp paren_wrapped_operand?(_acc), do: false
+
+  defp before_lparen?(acc) do
+    case find_before_lparen(acc) do
+      {:ok, [op | _]} -> op in @comparison_operators
+      _ -> false
+    end
+  end
+
+  defp find_before_lparen(tokens, depth \\ 0)
+  defp find_before_lparen([:rparen | rest], depth), do: find_before_lparen(rest, depth + 1)
+  defp find_before_lparen([:lparen | rest], 0), do: {:ok, rest}
+  defp find_before_lparen([:lparen | rest], depth), do: find_before_lparen(rest, depth - 1)
+  defp find_before_lparen([_ | rest], depth), do: find_before_lparen(rest, depth)
+  defp find_before_lparen([], _), do: nil
 
   defp shorthand_property(codepoints), do: Enum.split_while(codepoints, &shorthand_allowed?/1)
 

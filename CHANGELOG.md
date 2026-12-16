@@ -3,6 +3,7 @@
 All notable changes to this project will be documented in this file.
 
 ## Unreleased
+- fix: return error for single index selector with leading/trailing whitespaces, such as `@.[ 1]`
 - fix: return error for double negation `!!`
 - fix: return error for comparison filters where one of the expressions is parenthesized. For example `"$[?(@.a)==1]"` 
 

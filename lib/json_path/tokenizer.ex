@@ -60,8 +60,7 @@ defmodule JSONPath.Tokenizer do
 
   defp tokenize([], acc), do: {:ok, Enum.reverse(acc)}
 
-  # We must reject spaces when inside single selectors such as [ 0 ] or [ 'a' ],
-  # the rest we can ignore
+  # Ignore spaces
   defp tokenize([s | rest], acc) when is_whitespace(s), do: tokenize(rest, acc)
   # Special symbols
   defp tokenize([?$ | rest], acc), do: tokenize(rest, [:root | acc])
@@ -111,26 +110,16 @@ defmodule JSONPath.Tokenizer do
   # Index or slice
   defp tokenize([n | _] = codepoints, acc) when n in @slice_codepoints do
     as_str = to_string(codepoints)
-    single_index_regex = ~r/^(\s*)-?\d+(\s*)[,\]]/
 
     cond do
       not selector?(acc) ->
         {value, rest} = extract_number(codepoints)
         tokenize(rest, [{:literal, value} | acc])
 
-      Regex.match?(single_index_regex, as_str) ->
-        case Regex.run(single_index_regex, as_str) do
-          [_, "", ""] ->
-            {index, rest} = extract_index(codepoints)
-            tokenize(rest, [index | acc])
-
-          _ ->
-            {:error,
-             %JSONPath.Error{
-               type: :invalid_expression,
-               message: "Leading/trailing whitespace not allowed in index selector"
-             }}
-        end
+      Regex.match?(~r/^\s*-?\d+\s*[,\]]/, as_str) ->
+        # Single index
+        {index, rest} = extract_index(codepoints)
+        tokenize(rest, [index | acc])
 
       true ->
         {slice, rest} = extract_slice(codepoints)
@@ -475,8 +464,11 @@ defmodule JSONPath.Tokenizer do
 
       _ ->
         case Float.parse(number_as_str) do
-          {floating_point, ""} -> {floating_point, rest}
-          _ -> throw({:error, %JSONPath.Error{type: :invalid_number, expression: number_as_str}})
+          {floating_point, ""} ->
+            {floating_point, rest}
+
+          _ ->
+            throw({:error, %JSONPath.Error{type: :invalid_number, expression: number_as_str}})
         end
     end
   end
@@ -521,7 +513,9 @@ defmodule JSONPath.Tokenizer do
     )
   end
 
-  defp safe_integer("-0"), do: {:error, %JSONPath.Error{type: :invalid_number, expression: "-0"}}
+  defp safe_integer("-0") do
+    {:error, %JSONPath.Error{type: :invalid_number, expression: "-0"}}
+  end
 
   defp safe_integer(number) when is_binary(number) do
     with {:json_compliant, true} <- {:json_compliant, json_compliant_number?(number)},

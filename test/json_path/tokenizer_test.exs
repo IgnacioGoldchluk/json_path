@@ -453,4 +453,13 @@ defmodule JSONPath.TokenizerTest do
       assert {:error, error} == Tokenizer.tokenize(query)
     end
   end
+
+  describe "whitespaces" do
+    test "allowed between numbers indexes and slices" do
+      query = "$[     \t\r\n 4   , 1   :\n\n5\r\n\t:  -1 ]"
+
+      expected = [:root, :lbracket, {:index, 4}, :comma, {:slice, 1, 5, -1}, :rbracket]
+      assert {:ok, expected} == Tokenizer.tokenize(query)
+    end
+  end
 end

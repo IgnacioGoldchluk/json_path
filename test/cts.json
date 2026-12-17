@@ -10163,7 +10163,6 @@
     {
       "name": "whitespace, filter, space inside a singular name segment is invalid",
       "selector": "$[?@['a' ] == 1]",
-      "skip": "Inconsistent whitespace treatement for index and selectors",
       "invalid_selector": true,
       "tags": [
         "filter",

@@ -4,37 +4,101 @@ defmodule JSONPathTest do
   doctest JSONPath
 
   describe "malformed queries" do
-    for query <- [
-          "",
-          "$1",
-          "$*",
-          "$$",
-          "$.a.length()",
-          "$[*",
-          "$[*:",
-          "$[?",
-          "$[?]",
-          "$[?(@.x==1]",
-          "$[?@.x==(1",
-          "$[?match(@ == 1]",
-          "$[?length(@.a > 1"
+    for {query, message, expression} <- [
+          {"", "must start with '$'", nil},
+          {" $", "leading whitespace is not allowed", " $"},
+          {"$ ", "trailing whitespace is not allowed", " "},
+          {"$1", "unexpected token after the query", "1"},
+          {"$*", "unexpected token after the query", "*"},
+          {"$$", "unexpected token after the query", "$"},
+          {"$.a.length()", "unexpected token after the query", "()"},
+          {"$[*", "unterminated selector, expected ']'", nil},
+          {"$[*:", "expected ',' or ']' after a selector", ":"},
+          {"$[?", "unterminated filter expression", nil},
+          {"$[?]", "expected a literal, a query, a function or '(' in filter", "]"},
+          {"$[?(@.x==1]", "expected ')'", "]"},
+          {"$[?@.x==(1", "unterminated parenthesis, expected ')'", nil},
+          {"$[?match(@ == 1]", "expected ',' or ')' in function arguments", "== 1]"},
+          {"$[?length(@.a > 1", "unterminated function call, expected ')'", nil},
+          {"$['unterminated", "unterminated string literal", nil},
+          {"$[1:2:3:4]", "invalid slice format", "1:2:3:4"},
+          {"$[?!!@.a]", "invalid double negation '!!'", "!!"}
         ] do
       test "return invalid_expression error for #{query}" do
         query = unquote(query)
+        message = unquote(message)
+        expression = unquote(expression)
 
-        assert {:error, %JSONPath.Error{type: :invalid_expression}} = JSONPath.build(query)
+        error = %JSONPath.Error{
+          type: :invalid_expression,
+          message: message,
+          expression: expression
+        }
+
+        assert {:error, error} == JSONPath.build(query)
       end
     end
 
     test "a shorthand name with a character it may not contain is an error" do
-      assert {:error, %JSONPath.Error{type: :invalid_expression}} = JSONPath.build("$.first-name")
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_expression,
+                expression: "-name",
+                message: "unexpected token after the query"
+              }} == JSONPath.build("$.first-name")
+
       assert {:ok, _} = JSONPath.build("$['first-name']")
+    end
+
+    test "returns invalid_unicode error for unescaped control chars and bad surrogates" do
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_unicode,
+                expression: "\b",
+                message: "control character must be escaped"
+              }} == JSONPath.build("$[\"\b\"]")
+
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_unicode,
+                expression: "\\uD800",
+                message: "unpaired high surrogate escape"
+              }} == JSONPath.build("$[\"\\uD800\"]")
+    end
+
+    test "returns invalid_number error for malformed numbers and slices" do
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_number,
+                expression: ":+1:",
+                message: "unnecessary '+' in slice"
+              }} == JSONPath.build("$[:+1:]")
+
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_number,
+                expression: "-0",
+                message: "negative zero is not allowed as index"
+              }} == JSONPath.build("$[-0]")
+
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_number,
+                expression: ".e1",
+                message: "invalid number literal"
+              }} == JSONPath.build("$[?@.a==1.e1]")
     end
   end
 
   describe "filter comparison" do
     test "negative literal filter is invalid" do
-      assert {:error, %JSONPath.Error{type: :invalid_expression}} = JSONPath.values(%{}, "$[?!1]")
+      error = %JSONPath.Error{
+        expression: "!(1)",
+        message: "value in filter must be used in comparison expression",
+        type: :invalid_expression
+      }
+
+      assert {:error, error} == JSONPath.values(%{}, "$[?!1]")
     end
 
     test "literal comparison is valid" do
@@ -43,8 +107,13 @@ defmodule JSONPathTest do
     end
 
     test "ordinal comparisons are invalid for multiple value queries" do
-      assert {:error, %JSONPath.Error{type: :invalid_expression}} =
-               JSONPath.values(%{}, "$[?@[?$] > 1]")
+      error = %JSONPath.Error{
+        expression: "@[?$]",
+        message: "comparison operator requires single value queries",
+        type: :invalid_expression
+      }
+
+      assert {:error, error} == JSONPath.values(%{}, "$[?@[?$] > 1]")
     end
   end
 

@@ -3,7 +3,7 @@ defmodule JSONPath.AST do
   AST parsing and representation of a JSONPath query expression
   """
 
-  alias JSONPath.ABNF
+  alias JSONPath.{ABNF, SyntaxError}
 
   @opaque t() :: tuple()
 
@@ -20,20 +20,10 @@ defmodule JSONPath.AST do
         end
 
       {:ok, _partial, leftover, _context, _line, _offset} ->
-        {:error,
-         %JSONPath.Error{
-           type: :invalid_expression,
-           expression: leftover,
-           message: "unexpected token"
-         }}
+        {:error, SyntaxError.from_leftover(leftover)}
 
       {:error, message, rest, _context, _line, _offset} ->
-        {:error,
-         %JSONPath.Error{
-           type: :invalid_expression,
-           expression: rest,
-           message: message
-         }}
+        {:error, SyntaxError.from_error(rest, message)}
     end
   end
 

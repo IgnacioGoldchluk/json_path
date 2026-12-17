@@ -6,7 +6,7 @@ defmodule JSONPath.Error do
 
   @type error_type ::
           :invalid_expression
-          | :unexpcected_argument
+          | :unexpected_argument
           | :unexpected_comparison
           | :invalid_number
           | :invalid_unicode

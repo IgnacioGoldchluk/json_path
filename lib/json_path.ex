@@ -3,7 +3,7 @@ defmodule JSONPath do
   [RFC-9535](https://www.rfc-editor.org/rfc/rfc9535) compliant JSON Path evaluator.
   """
 
-  alias JSONPath.{AST, Eval, Tokenizer}
+  alias JSONPath.{AST, Eval}
 
   @type json() :: nil | number() | String.t() | boolean() | [json()] | %{String.t() => json()}
   @type returning() :: :values | :paths | :values_and_paths
@@ -17,10 +17,7 @@ defmodule JSONPath do
   """
   @spec build(String.t()) :: {:ok, JSONPath.AST.t()} | {:error, JSONPath.Error.t()}
   def build(query) when is_binary(query) do
-    case Tokenizer.tokenize(query) do
-      {:ok, tokens} -> AST.parse(tokens)
-      {:error, _} = e -> e
-    end
+    AST.parse(query)
   end
 
   @doc """

@@ -3,199 +3,93 @@ defmodule JSONPath.AST do
   AST parsing and representation of a JSONPath query expression
   """
 
+  alias JSONPath.ABNF
+
   @opaque t() :: tuple()
 
   @comparison_operators [:lt, :lte, :eq, :gte, :gt, :neq]
-  def parse(tokens) do
-    case parse_path(tokens) do
-      {ast, []} -> validate(ast)
-      {_ast, [token | _]} -> syntax_error("unexpected token after the query", token)
-    end
-  catch
-    {:error, _} = error -> error
-  end
+  @min_safe_int -(2 ** 53 - 1)
+  @max_safe_int 2 ** 53 - 1
 
-  defp parse_path([node | tokens]) when node in [:root, :current_node] do
-    parse_path_segments({:selectors, node, :full}, tokens)
-  end
+  @spec parse(String.t()) :: {:ok, t()} | {:error, JSONPath.Error.t()}
+  def parse(query) when is_binary(query) do
+    case ABNF.parse(query) do
+      {:ok, [ast], "", _context, _line, _offset} ->
+        with {:ok, ast} <- validate(ast) do
+          precompile_regexes(ast)
+        end
 
-  defp parse_path_segments({:selectors, node, :full}, [:lbracket | tokens]) do
-    {selectors, remaining} = parse_selectors(tokens)
-    parse_path_segments({:selectors, node, selectors}, remaining)
-  end
+      {:ok, _partial, leftover, _context, _line, _offset} ->
+        {:error,
+         %JSONPath.Error{
+           type: :invalid_expression,
+           expression: leftover,
+           message: "unexpected token"
+         }}
 
-  defp parse_path_segments(path, [:lbracket | tokens]) do
-    {selectors, remaining} = parse_selectors(tokens)
-    parse_path_segments({:selectors, path, selectors}, remaining)
-  end
-
-  defp parse_path_segments(path, [:descendant_segment, :lbracket | tokens]) do
-    {selectors, remaining} = parse_selectors(tokens)
-    parse_path_segments({:descendant_segment, path, selectors}, remaining)
-  end
-
-  defp parse_path_segments(path, tokens), do: {path, tokens}
-
-  defp parse_selectors(tokens), do: parse_selectors(tokens, [])
-
-  defp parse_selectors(tokens, selectors) do
-    case parse_selector(tokens) do
-      {selector, [:comma | remaining_tokens]} ->
-        parse_selectors(remaining_tokens, [selector | selectors])
-
-      {selector, [:rbracket | remaining_tokens]} ->
-        {Enum.reverse([selector | selectors]), remaining_tokens}
-
-      {_selector, [token | _]} ->
-        syntax_error("expected ',' or ']' after a selector", token)
-
-      {_selector, []} ->
-        syntax_error("unterminated selector, expected ']'")
+      {:error, message, rest, _context, _line, _offset} ->
+        {:error,
+         %JSONPath.Error{
+           type: :invalid_expression,
+           expression: rest,
+           message: message
+         }}
     end
   end
 
-  defp parse_selector([:filter | tokens]) do
-    {filter, remaining} = parse_expression(tokens)
-    {{:filter, filter}, remaining}
-  end
-
-  defp parse_selector([{:slice, _, _, _} = selector | remaining]), do: {selector, remaining}
-  defp parse_selector([{:index, _idx} = selector | remaining]), do: {selector, remaining}
-  defp parse_selector([{:property, _name} = selector | remaining]), do: {selector, remaining}
-  defp parse_selector([:wildcard | remaining]), do: {:wildcard, remaining}
-
-  defp parse_selector(ast) do
-    throw({:error, %JSONPath.Error{type: :invalid_expression, expression: ast_to_string(ast)}})
-  end
-
-  defp parse_expression(tokens), do: parse_or(tokens)
-
-  defp parse_or(tokens) do
-    {left, remaining} = parse_and(tokens)
-    parse_binary_operator(left, remaining, [:or], &parse_and/1)
-  end
-
-  defp parse_and(tokens) do
-    {left, remaining} = parse_comparison(tokens)
-    parse_binary_operator(left, remaining, [:and], &parse_comparison/1)
-  end
-
-  defp parse_comparison(tokens) do
-    {left, remaining} = parse_unary(tokens)
-    parse_binary_operator(left, remaining, @comparison_operators, &parse_unary/1)
-  end
-
-  defp parse_unary([:not | tokens]) do
-    {expr, remaining} = parse_unary(tokens)
-    {{:not, expr}, remaining}
-  end
-
-  defp parse_unary(tokens), do: parse_primary(tokens)
-
-  defp parse_binary_operator(left, [operator | tokens] = remaining, operators, next_parser) do
-    if operator in operators do
-      {right, remaining} = next_parser.(tokens)
-      parse_binary_operator({operator, left, right}, remaining, operators, next_parser)
-    else
-      {left, remaining}
-    end
-  end
-
-  # This might be unreachable
-  defp parse_binary_operator(left, remaining, _operators, _next_parser), do: {left, remaining}
-
-  defp parse_primary([{:literal, _value} = literal | remaining]) do
-    {literal, remaining}
-  end
-
-  defp parse_primary([node | _tokens] = tokens) when node in [:root, :current_node] do
-    parse_path(tokens)
-  end
-
-  defp parse_primary([{:function, function}, :lparen | tokens]) do
-    {arguments, remaining} = parse_function_arguments(tokens)
-    {{:function, function, arguments} |> precompile_regex(), remaining}
-  end
-
-  defp parse_primary([:lparen | tokens]) do
-    case parse_expression(tokens) do
-      {expr, [:rparen | remaining_tokens]} -> {expr, remaining_tokens}
-      {_expr, [token | _]} -> syntax_error("expected ')'", token)
-      {_expr, []} -> syntax_error("unterminated parenthesis, expected ')'")
-    end
-  end
-
-  defp parse_primary([token | _]) do
-    syntax_error("expected a literal, a query, a function or '(' in filter", token)
-  end
-
-  defp parse_primary([]), do: syntax_error("unterminated filter expression")
-
-  # This might be unreachable
-  defp parse_function_arguments([:rparen | remaining]), do: {[], remaining}
-
-  defp parse_function_arguments(tokens), do: parse_function_arguments(tokens, [])
-
-  defp parse_function_arguments(tokens, arguments) do
-    case parse_expression(tokens) do
-      {argument, [:comma | remaining_tokens]} ->
-        parse_function_arguments(remaining_tokens, [argument | arguments])
-
-      {argument, [:rparen | remaining_tokens]} ->
-        {Enum.reverse([argument | arguments]), remaining_tokens}
-
-      {_argument, [token | _]} ->
-        syntax_error("expected ',' or ')' in function arguments", token)
-
-      {_argument, []} ->
-        syntax_error("unterminated function call, expected ')'")
-    end
-  end
-
-  defp syntax_error(message) do
-    throw({:error, %JSONPath.Error{type: :invalid_expression, message: message}})
-  end
-
-  defp syntax_error(message, token) do
-    throw(
-      {:error,
-       %JSONPath.Error{
-         type: :invalid_expression,
-         expression: token_to_string(token),
-         message: message
-       }}
-    )
-  end
-
-  defp precompile_regex({:function, f, [arg, {:literal, regex}]})
+  defp precompile_regexes({:function, f, [arg, {:literal, regex}]})
        when f in [:match, :search] and is_binary(regex) do
+    with {:ok, compiled_arg} <- precompile_regexes(arg),
+         {:ok, pattern} <- compile_regex(regex) do
+      {:ok, {:function, f, [compiled_arg, {:literal, pattern}]}}
+    end
+  end
+
+  defp precompile_regexes(list) when is_list(list) do
+    Enum.reduce_while(list, {:ok, []}, fn elem, {:ok, acc} ->
+      case precompile_regexes(elem) do
+        {:ok, updated} -> {:cont, {:ok, [updated | acc]}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp precompile_regexes(tuple) when is_tuple(tuple) do
+    case tuple |> Tuple.to_list() |> precompile_regexes() do
+      {:ok, list} -> {:ok, List.to_tuple(list)}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp precompile_regexes(other), do: {:ok, other}
+
+  defp compile_regex(regex) do
     case Regex.compile("(*ANYCRLF)#{regex}", "u") do
       {:ok, pattern} ->
-        {:function, f, [arg, {:literal, pattern}]}
+        {:ok, pattern}
 
       {:error, {reason, _at}} ->
-        throw(
-          {:error,
-           %JSONPath.Error{
-             type: :invalid_pattern,
-             message: "invalid regex pattern: #{reason}",
-             expression: regex
-           }}
-        )
+        {:error,
+         %JSONPath.Error{
+           type: :invalid_pattern,
+           message: "invalid regex pattern: #{reason}",
+           expression: regex
+         }}
     end
   end
-
-  defp precompile_regex(node), do: node
 
   defp validate(parsed_ast) do
     validations = [
-      &single_value_query_comparisons/1,
-      &comparison_filters/1,
+      &valid_number/1,
       &safe_index/1,
+      &known_function/1,
       &function_arity/1,
       &function_comparison/1,
-      &count_takes_query/1,
-      &length_single_query/1,
+      &function_arguments/1,
       &no_regex_comparison/1
     ]
 
@@ -229,83 +123,57 @@ defmodule JSONPath.AST do
 
   defp validation(_ast, _func), do: :ok
 
-  defp no_regex_comparison({op, expr1, expr2} = node) when op in @comparison_operators do
-    if regex_function?(expr1) or regex_function?(expr2) do
-      {:error,
-       %JSONPath.Error{
-         type: :unexpected_comparison,
-         expression: ast_to_string(node),
-         message: "function cannot be compared"
-       }}
-    else
-      :ok
-    end
-  end
-
-  defp no_regex_comparison(_), do: :ok
-
-  defp regex_function?({:function, :match, _}), do: true
-  defp regex_function?({:function, :search, _}), do: true
-  defp regex_function?(_), do: false
-
-  defp length_single_query({:function, :length, [arg]}) do
-    if single_value_query?(arg) do
-      :ok
-    else
-      {:error,
-       %JSONPath.Error{
-         type: :unexpected_argument,
-         expression: ast_to_string(arg),
-         message: "length function takes single-query argument"
-       }}
-    end
-  end
-
-  defp length_single_query(_), do: :ok
-
-  defp count_takes_query({:function, :count, [{:selectors, _, _}]}), do: :ok
-  defp count_takes_query({:function, :count, [{:descendant_segment, _, _}]}), do: :ok
-
-  defp count_takes_query({:function, :count, [arg]}) do
+  defp valid_number({:literal, {:invalid_number, str}}) do
     {:error,
      %JSONPath.Error{
-       type: :unexpected_argument,
-       expression: ast_to_string(arg),
-       message: "count function requires query or selector as argument"
+       type: :invalid_number,
+       expression: str,
+       message: "invalid number"
      }}
   end
 
-  defp count_takes_query(_), do: :ok
+  defp valid_number(_), do: :ok
 
-  defp function_comparison({:filter, {:function, name, _args} = node})
-       when name in [:length, :count, :value] do
+  defp safe_index({:index, val}), do: check_safe_int(val)
+
+  defp safe_index({:slice, start, stop, step}) do
+    Enum.find_value([start, stop, step], :ok, fn
+      nil ->
+        nil
+
+      val ->
+        case check_safe_int(val) do
+          :ok -> nil
+          {:error, _} = error -> error
+        end
+    end)
+  end
+
+  defp safe_index(_), do: :ok
+
+  defp check_safe_int(val) when val >= @min_safe_int and val <= @max_safe_int, do: :ok
+
+  defp check_safe_int(val) do
+    {:error,
+     %JSONPath.Error{
+       type: :invalid_number,
+       expression: to_string(val),
+       message: "index must be between +- (2**53) - 1"
+     }}
+  end
+
+  defp known_function({:function, {:unknown_function, name}, _args}) do
     {:error,
      %JSONPath.Error{
        type: :invalid_expression,
-       expression: ast_to_string(node),
-       message: "comparison operator expected"
+       expression: name,
+       message: "unknown function '#{name}'"
      }}
   end
 
-  defp function_comparison({op, expr1, expr2} = node) when op in [:and, :or] do
-    if comparable_function?(expr1) or comparable_function?(expr2) do
-      {:error,
-       %JSONPath.Error{
-         type: :invalid_expression,
-         expression: ast_to_string(node),
-         message: "comparison operator expected"
-       }}
-    else
-      :ok
-    end
-  end
+  defp known_function(_), do: :ok
 
-  defp function_comparison(_), do: :ok
-
-  defp comparable_function?({:function, name, _}), do: name in [:length, :count, :value]
-  defp comparable_function?(_), do: false
-
-  defp function_arity({:function, name, args} = node) do
+  defp function_arity({:function, name, args} = node) when is_atom(name) do
     got = length(args)
     expected = args(name)
 
@@ -334,78 +202,132 @@ defmodule JSONPath.AST do
   defp args(:length), do: 1
   defp args(:value), do: 1
 
-  defp safe_index({:index, val}) do
-    if val >= -(2 ** 53 - 1) and val <= 2 ** 53 - 1 do
-      :ok
-    else
-      {:error,
-       %JSONPath.Error{
-         type: :invalid_number,
-         expression: to_string(val),
-         message: "index must be between +- (2**53) - 1"
-       }}
-    end
-  end
-
-  defp safe_index(_), do: :ok
-
-  defp comparison_filters({:filter, {:literal, _}} = node) do
+  defp function_comparison({op, {:function, name, _args} = node})
+       when op in [:filter, :not] and name in [:length, :count, :value] do
     {:error,
      %JSONPath.Error{
        type: :invalid_expression,
        expression: ast_to_string(node),
-       message: "value in filter must be used in comparison expression"
+       message: "comparison operator expected"
      }}
   end
 
-  defp comparison_filters({:not, {:literal, _}} = node) do
-    {:error,
-     %JSONPath.Error{
-       type: :invalid_expression,
-       expression: ast_to_string(node),
-       message: "value in filter must be used in comparison expression"
-     }}
-  end
-
-  defp comparison_filters({op, expr1, expr2} = node) when op in [:and, :or] do
-    if match?({:literal, _}, expr1) or match?({:literal, _}, expr2) do
+  defp function_comparison({op, expr1, expr2} = node) when op in [:and, :or] do
+    if comparable_function?(expr1) or comparable_function?(expr2) do
       {:error,
        %JSONPath.Error{
          type: :invalid_expression,
          expression: ast_to_string(node),
-         message: "value in filter must be used in comparison expression"
+         message: "comparison operator expected"
        }}
     else
       :ok
     end
   end
 
-  defp comparison_filters(_), do: :ok
+  defp function_comparison(_), do: :ok
 
-  defp single_value_query_comparisons({op, expr1, expr2} = node)
-       when op in @comparison_operators do
-    if single_value_query?(expr1) and single_value_query?(expr2) do
+  defp comparable_function?({:function, name, _}), do: name in [:length, :count, :value]
+  defp comparable_function?(_), do: false
+
+  defp function_arguments({:function, :count, [arg]}) do
+    if query?(arg) do
       :ok
     else
       {:error,
        %JSONPath.Error{
-         type: :invalid_expression,
-         expression: ast_to_string(node),
-         message: "comparison operator requires single value queries"
+         type: :unexpected_argument,
+         expression: ast_to_string(arg),
+         message: "count function requires query or selector as argument"
        }}
     end
   end
 
-  defp single_value_query_comparisons(_), do: :ok
+  defp function_arguments({:function, :value, [arg]}) do
+    if query?(arg) do
+      :ok
+    else
+      {:error,
+       %JSONPath.Error{
+         type: :unexpected_argument,
+         expression: ast_to_string(arg),
+         message: "value function requires query or selector as argument"
+       }}
+    end
+  end
 
-  defp single_value_query?({:selectors, _, :full}), do: true
-  defp single_value_query?({:selectors, _, values}) when length(values) > 1, do: false
-  defp single_value_query?({:selectors, _, [{:slice, _start, _stop, _step}]}), do: false
-  defp single_value_query?({:selectors, _, [{:filter, _}]}), do: false
-  defp single_value_query?({:selectors, _, [:wildcard]}), do: false
-  defp single_value_query?({:descendant_segment, _, _}), do: false
-  defp single_value_query?({:selectors, selector, _}), do: single_value_query?(selector)
-  defp single_value_query?(_), do: true
+  defp function_arguments({:function, :length, [arg]}) do
+    if value_type_expr?(arg) do
+      :ok
+    else
+      {:error,
+       %JSONPath.Error{
+         type: :unexpected_argument,
+         expression: ast_to_string(arg),
+         message: "length function takes single-query argument"
+       }}
+    end
+  end
+
+  defp function_arguments({:function, f, [arg1, arg2]}) when f in [:match, :search] do
+    cond do
+      not value_type_expr?(arg1) ->
+        {:error,
+         %JSONPath.Error{
+           type: :unexpected_argument,
+           expression: ast_to_string(arg1),
+           message: "#{f} function requires value-type arguments"
+         }}
+
+      not value_type_expr?(arg2) ->
+        {:error,
+         %JSONPath.Error{
+           type: :unexpected_argument,
+           expression: ast_to_string(arg2),
+           message: "#{f} function requires value-type arguments"
+         }}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp function_arguments(_), do: :ok
+
+  defp no_regex_comparison({op, expr1, expr2} = node) when op in @comparison_operators do
+    if regex_function?(expr1) or regex_function?(expr2) do
+      {:error,
+       %JSONPath.Error{
+         type: :unexpected_comparison,
+         expression: ast_to_string(node),
+         message: "function cannot be compared"
+       }}
+    else
+      :ok
+    end
+  end
+
+  defp no_regex_comparison(_), do: :ok
+
+  defp regex_function?({:function, f, _}), do: f in [:match, :search]
+  defp regex_function?(_), do: false
+
+  defp query?({:selectors, _, _}), do: true
+  defp query?({:descendant_segment, _, _}), do: true
+  defp query?(_), do: false
+
+  defp value_type_expr?({:literal, _}), do: true
+  defp value_type_expr?({:function, name, _}), do: name in [:length, :count, :value]
+  defp value_type_expr?({:selectors, _, _} = node), do: singular_query?(node)
+  defp value_type_expr?(_), do: false
+
+  defp singular_query?({:selectors, _, :full}), do: true
+
+  defp singular_query?({:selectors, base, [{type, _}]}) when type in [:property, :index] do
+    base in [:root, :current_node] or singular_query?(base)
+  end
+
+  defp singular_query?(_), do: false
 
   defp ast_to_string(:root), do: "$"
   defp ast_to_string(:current_node), do: "@"
@@ -445,25 +367,7 @@ defmodule JSONPath.AST do
     "#{name}(#{Enum.map_join(args, ", ", &ast_to_string/1)})"
   end
 
-  # Invalid expression
   defp ast_to_string(node) when is_list(node), do: ""
-
-  defp token_to_string(:root), do: "$"
-  defp token_to_string(:current_node), do: "@"
-  defp token_to_string(:wildcard), do: "*"
-  defp token_to_string(:filter), do: "?"
-  defp token_to_string(:descendant_segment), do: ".."
-  defp token_to_string(:lbracket), do: "["
-  defp token_to_string(:rbracket), do: "]"
-  defp token_to_string(:lparen), do: "("
-  defp token_to_string(:rparen), do: ")"
-  defp token_to_string(:comma), do: ","
-  defp token_to_string(:and), do: "&&"
-  defp token_to_string(:or), do: "||"
-  defp token_to_string(:not), do: "!"
-  defp token_to_string({:function, name}), do: "#{name}("
-  defp token_to_string(op) when op in @comparison_operators, do: comp(op)
-  defp token_to_string(token), do: ast_to_string(token)
 
   defp comp(:lt), do: "<"
   defp comp(:lte), do: "<="

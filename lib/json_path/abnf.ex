@@ -5,7 +5,6 @@ defmodule JSONPath.ABNF do
 
   use AbnfParsec,
     abnf_file: "priv/jsonpath.abnf",
-    parse: :jsonpath_query,
     skip: [
       "normalized-path",
       "normal-index-segment",
@@ -123,6 +122,8 @@ defmodule JSONPath.ABNF do
       "function-name" => {:reduce, {JSONPath.ABNF, :to_function_name, []}},
       "function-expr" => {:reduce, {JSONPath.ABNF, :to_function, []}}
     }
+
+  def parse(text), do: jsonpath_query(text)
 
   def hex_to_codepoint(tokens), do: tokens |> List.to_string() |> String.to_integer(16)
 

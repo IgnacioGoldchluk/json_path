@@ -3,8 +3,9 @@
 All notable changes to this project will be documented in this file.
 
 ## Unreleased
+- fix: return error when single-selector contains leading/trailing whitespaces in comparison, such as `"$[@[ 'a' ] == 1]`. Note that `$[  'a']` is valid, but the RFC-9535 is inconsistent in this regard and we have to honor the specification.
 - fix: return error for double negation `!!`
-- fix: return error for comparison filters where one of the expressions is parenthesized. For example `"$[?(@.a)==1]"` 
+- fix: return error for comparison filters where one of the expressions is parenthesized. For example `"$[?(@.a)==1]"`
 
 ## 0.4.4 [2026-10-25]
 - fix: format control characters when returning paths, such as `<<31>> -> \0x001f`

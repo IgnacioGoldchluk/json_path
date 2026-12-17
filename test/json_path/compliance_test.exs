@@ -4363,6 +4363,19 @@ defmodule JSONPath.ComplianceTest do
     assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
   end
 
+  test "filter, decimal literal with two minus signs is invalid" do
+    testcase = %{
+      "invalid_selector" => true,
+      "name" => "filter, decimal literal with two minus signs is invalid",
+      "selector" => "$[?@ == --1.5]"
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
+  end
+
   test "filter, equals number, invalid no int digit" do
     testcase = %{
       "invalid_selector" => true,
@@ -4407,6 +4420,19 @@ defmodule JSONPath.ComplianceTest do
       "invalid_selector" => true,
       "name" => "filter, equals number, invalid leading 0",
       "selector" => "$[?@.a==01]"
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
+  end
+
+  test "filter, decimal literal with a leading zero is invalid" do
+    testcase = %{
+      "invalid_selector" => true,
+      "name" => "filter, decimal literal with a leading zero is invalid",
+      "selector" => "$[?@ == 01.5]"
     }
 
     selector = testcase["selector"]
@@ -5527,6 +5553,74 @@ defmodule JSONPath.ComplianceTest do
     root = testcase["document"]
 
     assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
+  end
+
+  test "filter, unpaired high surrogate escape in a filter literal is invalid" do
+    testcase = %{
+      "invalid_selector" => true,
+      "name" => "filter, unpaired high surrogate escape in a filter literal is invalid",
+      "selector" => "$[?'\\uD800' == '\\uD800']",
+      "tags" => ["unicode"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
+  end
+
+  test "filter, strings are ordered by Unicode scalar value" do
+    testcase = %{
+      "document" => ["😀"],
+      "name" => "filter, strings are ordered by Unicode scalar value",
+      "result" => ["😀"],
+      "result_paths" => ["$[0]"],
+      "selector" => "$[?@ > '\\uE000']",
+      "tags" => ["unicode"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
+  test "filter, filter literals accept a raw supplementary character" do
+    testcase = %{
+      "document" => ["😀"],
+      "name" => "filter, filter literals accept a raw supplementary character",
+      "result" => ["😀"],
+      "result_paths" => ["$[0]"],
+      "selector" => "$[?@ == '😀']",
+      "tags" => ["unicode"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
   end
 
   test "index selector, first element" do
@@ -10241,6 +10335,33 @@ defmodule JSONPath.ComplianceTest do
            "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
   end
 
+  test "functions, length, length counts a supplementary Unicode character once" do
+    testcase = %{
+      "document" => ["😀"],
+      "name" => "functions, length, length counts a supplementary Unicode character once",
+      "result" => ["😀"],
+      "result_paths" => ["$[0]"],
+      "selector" => "$[?length(@) == 1]",
+      "tags" => ["function", "length", "unicode"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
   test "functions, length, array data" do
     testcase = %{
       "document" => [%{"a" => [1, 2, 3]}, %{"a" => [1]}],
@@ -11302,12 +11423,12 @@ defmodule JSONPath.ComplianceTest do
            "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
   end
 
-  test "functions, match, explicit caret" do
+  test "functions, match, caret is an ordinary character" do
     testcase = %{
-      "document" => ["abc", "axc", "ab", "xab"],
-      "name" => "functions, match, explicit caret",
-      "result" => ["abc", "ab"],
-      "result_paths" => ["$[0]", "$[2]"],
+      "document" => ["abc", "axc", "ab", "xab", "^abc", "^ab"],
+      "name" => "functions, match, caret is an ordinary character",
+      "result" => ["^abc", "^ab"],
+      "result_paths" => ["$[4]", "$[5]"],
       "selector" => "$[?match(@, '^ab.*')]",
       "tags" => ["function", "match"]
     }
@@ -11329,13 +11450,67 @@ defmodule JSONPath.ComplianceTest do
            "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
   end
 
-  test "functions, match, explicit dollar" do
+  test "functions, match, dollar is an ordinary character" do
     testcase = %{
-      "document" => ["abc", "axc", "ab", "abcx"],
-      "name" => "functions, match, explicit dollar",
-      "result" => ["abc"],
-      "result_paths" => ["$[0]"],
+      "document" => ["abc", "axc", "ab", "abcx", "abc$", "xbc$"],
+      "name" => "functions, match, dollar is an ordinary character",
+      "result" => ["abc$", "xbc$"],
+      "result_paths" => ["$[4]", "$[5]"],
       "selector" => "$[?match(@, '.*bc$')]",
+      "tags" => ["function", "match"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
+  test "functions, match, caret in the middle" do
+    testcase = %{
+      "document" => ["a^b", "ab", "b"],
+      "name" => "functions, match, caret in the middle",
+      "result" => ["a^b"],
+      "result_paths" => ["$[0]"],
+      "selector" => "$[?match(@, 'a^b')]",
+      "tags" => ["function", "match"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
+  test "functions, match, dollar in the middle" do
+    testcase = %{
+      "document" => ["a$b", "ab", "a"],
+      "name" => "functions, match, dollar in the middle",
+      "result" => ["a$b"],
+      "result_paths" => ["$[0]"],
+      "selector" => "$[?match(@, 'a$b')]",
       "tags" => ["function", "match"]
     }
 
@@ -11972,6 +12147,60 @@ defmodule JSONPath.ComplianceTest do
            "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
   end
 
+  test "functions, search, caret is an ordinary character" do
+    testcase = %{
+      "document" => ["abc", "bc", "a^bc"],
+      "name" => "functions, search, caret is an ordinary character",
+      "result" => ["a^bc"],
+      "result_paths" => ["$[2]"],
+      "selector" => "$[?search(@, '^b')]",
+      "tags" => ["function", "search"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
+  test "functions, search, dollar is an ordinary character" do
+    testcase = %{
+      "document" => ["ab", "ab$c", "b"],
+      "name" => "functions, search, dollar is an ordinary character",
+      "result" => ["ab$c"],
+      "result_paths" => ["$[1]"],
+      "selector" => "$[?search(@, 'b$')]",
+      "tags" => ["function", "search"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
   test "functions, search, alternation" do
     testcase = %{
       "document" => ["xabx", "xcdx", "xacx"],
@@ -12114,6 +12343,20 @@ defmodule JSONPath.ComplianceTest do
       "name" => "functions, value, result must be compared",
       "selector" => "$[?value(@.a)]",
       "tags" => ["function", "value"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
+  end
+
+  test "whitespace, filter, nonbreaking space before a segment is invalid" do
+    testcase = %{
+      "invalid_selector" => true,
+      "name" => "whitespace, filter, nonbreaking space before a segment is invalid",
+      "selector" => "$\u00A0.a",
+      "tags" => ["unicode", "whitespace"]
     }
 
     selector = testcase["selector"]
@@ -12552,6 +12795,75 @@ defmodule JSONPath.ComplianceTest do
 
     assert paths == result_path,
            "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
+  test "whitespace, filter, space before the closing parenthesis of a comparison" do
+    testcase = %{
+      "document" => [0],
+      "name" => "whitespace, filter, space before the closing parenthesis of a comparison",
+      "result" => [0],
+      "result_paths" => ["$[0]"],
+      "selector" => "$[?(1 == 1 )]",
+      "tags" => ["filter", "whitespace"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    %{"result" => result, "result_paths" => result_path} = testcase
+
+    # Only one possible result
+    {:ok, value} = JSONPath.values(root, selector)
+
+    assert value == result,
+           "for query #{selector} and root #{inspect(root)}, expected: #{inspect(result)}, got: #{inspect(value)}"
+
+    {:ok, paths} = JSONPath.paths(root, selector)
+
+    assert paths == result_path,
+           "for query #{selector} and root #{inspect(root)}, expected paths: #{inspect(result_path)}, got: #{inspect(paths)}"
+  end
+
+  test "whitespace, filter, trailing space after the final segment is invalid" do
+    testcase = %{
+      "invalid_selector" => true,
+      "name" => "whitespace, filter, trailing space after the final segment is invalid",
+      "selector" => "$.a ",
+      "tags" => ["whitespace"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
+  end
+
+  test "whitespace, filter, space inside a singular index segment is invalid" do
+    testcase = %{
+      "invalid_selector" => true,
+      "name" => "whitespace, filter, space inside a singular index segment is invalid",
+      "selector" => "$[?@[ 0 ] == 1]",
+      "tags" => ["filter", "whitespace"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
+  end
+
+  test "whitespace, filter, space inside a singular name segment is invalid" do
+    testcase = %{
+      "invalid_selector" => true,
+      "name" => "whitespace, filter, space inside a singular name segment is invalid",
+      "selector" => "$[?@['a' ] == 1]",
+      "tags" => ["filter", "whitespace"]
+    }
+
+    selector = testcase["selector"]
+    root = testcase["document"]
+
+    assert {:error, %JSONPath.Error{}} = JSONPath.values(root, selector)
   end
 
   test "whitespace, functions, space between function name and parenthesis" do

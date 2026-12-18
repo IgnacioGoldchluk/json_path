@@ -3,6 +3,7 @@
 All notable changes to this project will be documented in this file.
 
 ## Unreleased
+- fix: conform to I-RegExp (RFC-9485) syntax
 - fix: return error when single-selector contains leading/trailing whitespaces in comparison, such as `"$[@[ 'a' ] == 1]`. Note that `$[  'a']` is valid, but the RFC-9535 is inconsistent in this regard and we have to honor the specification.
 - fix: return error for double negation `!!`
 - fix: return error for comparison filters where one of the expressions is parenthesized. For example `"$[?(@.a)==1]"`

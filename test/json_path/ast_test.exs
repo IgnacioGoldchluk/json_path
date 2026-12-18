@@ -141,8 +141,8 @@ defmodule JSONPath.ASTTest do
 
       assert is_struct(pattern1, Regex)
       assert is_struct(pattern2, Regex)
-      assert Regex.source(pattern1) == "(*ANYCRLF)foo"
-      assert Regex.source(pattern2) == "(*ANYCRLF)bar"
+      assert Regex.source(pattern1) == "foo"
+      assert Regex.source(pattern2) == "\\A(?:bar)\\z"
       assert :unicode in Regex.opts(pattern1)
       assert :unicode in Regex.opts(pattern2)
     end
@@ -152,7 +152,7 @@ defmodule JSONPath.ASTTest do
 
       expected_error = %JSONPath.Error{
         expression: "*a",
-        message: "invalid regex pattern: quantifier does not follow a repeatable item",
+        message: "invalid I-Regexp pattern: unexpected '*a'",
         type: :invalid_pattern
       }
 

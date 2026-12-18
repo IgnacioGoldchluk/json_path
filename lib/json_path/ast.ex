@@ -3,7 +3,7 @@ defmodule JSONPath.AST do
   AST parsing and representation of a JSONPath query expression
   """
 
-  alias JSONPath.{ABNF, SyntaxError}
+  alias JSONPath.{ABNF, IRegexp, SyntaxError}
 
   @opaque t() :: tuple()
 
@@ -30,7 +30,7 @@ defmodule JSONPath.AST do
   defp precompile_regexes({:function, f, [arg, {:literal, regex}]})
        when f in [:match, :search] and is_binary(regex) do
     with {:ok, compiled_arg} <- precompile_regexes(arg),
-         {:ok, pattern} <- compile_regex(regex) do
+         {:ok, pattern} <- IRegexp.compile(regex, f) do
       {:ok, {:function, f, [compiled_arg, {:literal, pattern}]}}
     end
   end
@@ -56,21 +56,6 @@ defmodule JSONPath.AST do
   end
 
   defp precompile_regexes(other), do: {:ok, other}
-
-  defp compile_regex(regex) do
-    case Regex.compile("(*ANYCRLF)#{regex}", "u") do
-      {:ok, pattern} ->
-        {:ok, pattern}
-
-      {:error, {reason, _at}} ->
-        {:error,
-         %JSONPath.Error{
-           type: :invalid_pattern,
-           message: "invalid regex pattern: #{reason}",
-           expression: regex
-         }}
-    end
-  end
 
   defp validate(parsed_ast) do
     validations = [

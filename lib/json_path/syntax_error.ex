@@ -7,17 +7,13 @@ defmodule JSONPath.SyntaxError do
   @comparison_ops ["==", "!=", "<=", ">=", "<", ">"]
 
   @spec from_error(String.t(), String.t()) :: JSONPath.Error.t()
-  def from_error("", _message) do
-    error("must start with '$'")
-  end
+  def from_error("", _message), do: error("must start with '$'")
 
   def from_error(<<ws, _::binary>> = rest, _message) when ws in @blank do
     error("leading whitespace is not allowed", rest)
   end
 
-  def from_error(rest, _message) do
-    error("must start with '$'", rest)
-  end
+  def from_error(rest, _message), do: error("must start with '$'", rest)
 
   @spec from_leftover(String.t()) :: JSONPath.Error.t()
   def from_leftover(leftover) do
@@ -129,16 +125,11 @@ defmodule JSONPath.SyntaxError do
     diagnose_index_or_slice(rest)
   end
 
-  defp diagnose_failed_selector(rest) do
-    error("unexpected token in selector", rest)
-  end
+  defp diagnose_failed_selector(rest), do: error("unexpected token in selector", rest)
 
-  defp diagnose_string(<<q, rest::binary>>) when q in [?", ?'] do
-    scan_string(rest, q)
-  end
+  defp diagnose_string(<<q, rest::binary>>) when q in [?", ?'], do: scan_string(rest, q)
 
   defp scan_string("", _q), do: error("unterminated string literal")
-
   defp scan_string(<<?\\>>, _q), do: error("unterminated escape sequence in string literal")
 
   defp scan_string(<<?\\, ?u, rest::binary>>, q) do
@@ -167,7 +158,6 @@ defmodule JSONPath.SyntaxError do
   end
 
   defp scan_string(<<_c::utf8, rest::binary>>, q), do: scan_string(rest, q)
-
   defp scan_string(rest, _q), do: error("invalid string literal", rest)
 
   defp validate_unicode_escape(<<h1, h2, h3, h4, rest::binary>>) do
@@ -236,11 +226,7 @@ defmodule JSONPath.SyntaxError do
   defp diagnose_index_or_slice(rest) do
     chunk = rest |> String.split([",", "]"], parts: 2) |> hd() |> trim_blank()
 
-    if String.contains?(chunk, ":") do
-      diagnose_slice(chunk)
-    else
-      diagnose_index(chunk)
-    end
+    if String.contains?(chunk, ":"), do: diagnose_slice(chunk), else: diagnose_index(chunk)
   end
 
   defp diagnose_slice(chunk) do
@@ -286,24 +272,15 @@ defmodule JSONPath.SyntaxError do
         }
 
       true ->
-        %JSONPath.Error{
-          type: :invalid_number,
-          expression: chunk,
-          message: "invalid index"
-        }
+        %JSONPath.Error{type: :invalid_number, expression: chunk, message: "invalid index"}
     end
   end
 
   defp diagnose_filter(rest) do
     case trim_blank(rest) do
-      "" ->
-        error("unterminated filter expression")
-
-      "]" <> _ ->
-        error("expected a literal, a query, a function or '(' in filter", "]")
-
-      trimmed ->
-        diagnose_logical_expr(trimmed)
+      "" -> error("unterminated filter expression")
+      "]" <> _ -> error("expected a literal, a query, a function or '(' in filter", "]")
+      trimmed -> diagnose_logical_expr(trimmed)
     end
   end
 
@@ -336,11 +313,8 @@ defmodule JSONPath.SyntaxError do
 
   defp diagnose_after_logical_expr(matched, after_expr) do
     case split_comparison_op(after_expr) do
-      {_op, rhs} ->
-        diagnose_comparison(matched, trim_blank(rhs))
-
-      :none ->
-        diagnose_trailing_filter_token(matched, after_expr)
+      {_op, rhs} -> diagnose_comparison(matched, trim_blank(rhs))
+      :none -> diagnose_trailing_filter_token(matched, after_expr)
     end
   end
 
@@ -357,16 +331,12 @@ defmodule JSONPath.SyntaxError do
 
   defp diagnose_non_query_trailing(<<c, _::binary>> = rest)
        when c in ?0..?9 or c in [?., ?e, ?E] do
-    %JSONPath.Error{
-      type: :invalid_number,
-      expression: rest |> String.split([",", "]", " ", ")"], parts: 2) |> hd(),
-      message: "invalid number literal"
-    }
+    [expr | _] = String.split(rest, [",", "]", " ", ")"], parts: 2)
+
+    %JSONPath.Error{type: :invalid_number, expression: expr, message: "invalid number literal"}
   end
 
-  defp diagnose_non_query_trailing(rest) do
-    error("expected ',' or ']' after a selector", rest)
-  end
+  defp diagnose_non_query_trailing(rest), do: error("expected ',' or ']' after a selector", rest)
 
   defp diagnose_comparison(lhs, rhs) do
     cond do
@@ -381,13 +351,7 @@ defmodule JSONPath.SyntaxError do
     end
   end
 
-  defp valid_full_comparable?(expr) do
-    case ABNF.comparable(expr) do
-      {:ok, _, "", _, _, _} -> true
-      _ -> false
-    end
-  end
-
+  defp valid_full_comparable?(expr), do: match?({:ok, _, "", _, _, _}, ABNF.comparable(expr))
   defp diagnose_comparable(""), do: error("expected comparable expression after operator")
 
   defp diagnose_comparable("(" <> inner) do
@@ -414,30 +378,17 @@ defmodule JSONPath.SyntaxError do
   defp diagnose_comparable(<<c, _::binary>> = rhs) when c in [?-, ?+, ?.] or c in ?0..?9 do
     chunk = rhs |> String.split([",", "]", " ", ")", "&", "|"], parts: 2) |> hd()
 
-    %JSONPath.Error{
-      type: :invalid_number,
-      expression: chunk,
-      message: "invalid number literal"
-    }
+    %JSONPath.Error{type: :invalid_number, expression: chunk, message: "invalid number literal"}
   end
 
-  defp diagnose_comparable(rhs) do
-    error("expected a comparable expression", rhs)
-  end
+  defp diagnose_comparable(rhs), do: error("expected a comparable expression", rhs)
 
   defp diagnose_failed_logical_expr("!" <> after_not) do
     case trim_blank(after_not) do
-      "" ->
-        error("unterminated negation expression")
-
-      "!" <> _ ->
-        error("invalid double negation '!!'", "!!")
-
-      "(" <> inner ->
-        diagnose_paren(inner)
-
-      trimmed ->
-        diagnose_negated_expr(trimmed)
+      "" -> error("unterminated negation expression")
+      "!" <> _ -> error("invalid double negation '!!'", "!!")
+      "(" <> inner -> diagnose_paren(inner)
+      trimmed -> diagnose_negated_expr(trimmed)
     end
   end
 
@@ -445,11 +396,8 @@ defmodule JSONPath.SyntaxError do
 
   defp diagnose_failed_logical_expr(rest) do
     case match_function_call_head(rest) do
-      {:ok, args_rest} ->
-        diagnose_function_args(trim_blank(args_rest))
-
-      :none ->
-        diagnose_failed_primary(rest)
+      {:ok, args_rest} -> diagnose_function_args(trim_blank(args_rest))
+      :none -> diagnose_failed_primary(rest)
     end
   end
 
@@ -468,38 +416,28 @@ defmodule JSONPath.SyntaxError do
 
   defp diagnose_paren(inner) do
     case trim_blank(inner) do
-      "" ->
-        error("unterminated parenthesis, expected ')'")
-
-      ")" <> _ ->
-        error("empty parenthesized expression", "()")
-
-      trimmed ->
-        diagnose_paren_body(trimmed)
+      "" -> error("unterminated parenthesis, expected ')'")
+      ")" <> _ -> error("empty parenthesized expression", "()")
+      trimmed -> diagnose_paren_body(trimmed)
     end
   end
 
   defp diagnose_paren_body(trimmed) do
     case ABNF.logical_expr(trimmed) do
       {:ok, _, after_inner, _, _, _} when byte_size(after_inner) < byte_size(trimmed) ->
-        matched =
-          binary_part(trimmed, 0, byte_size(trimmed) - byte_size(after_inner)) |> trim_blank()
-
-        diagnose_after_paren_body(matched, trim_blank(after_inner))
+        trimmed
+        |> binary_part(0, byte_size(trimmed) - byte_size(after_inner))
+        |> trim_blank()
+        |> diagnose_after_paren_body(trim_blank(after_inner))
 
       _ ->
         diagnose_logical_expr(trimmed)
     end
   end
 
-  defp diagnose_after_paren_body(_matched, ""),
-    do: error("unterminated parenthesis, expected ')'")
-
-  defp diagnose_after_paren_body(_matched, "&&" <> more),
-    do: diagnose_logical_expr(trim_blank(more))
-
-  defp diagnose_after_paren_body(_matched, "||" <> more),
-    do: diagnose_logical_expr(trim_blank(more))
+  defp diagnose_after_paren_body(_, ""), do: error("unterminated parenthesis, expected ')'")
+  defp diagnose_after_paren_body(_, "&&" <> more), do: diagnose_logical_expr(trim_blank(more))
+  defp diagnose_after_paren_body(_, "||" <> more), do: diagnose_logical_expr(trim_blank(more))
 
   defp diagnose_after_paren_body(matched, after_inner) do
     case split_comparison_op(after_inner) do
@@ -571,11 +509,7 @@ defmodule JSONPath.SyntaxError do
        when c in [?-, ?+, ?.] or c in ?0..?9 do
     chunk = rest |> String.split([",", "]", " ", ")"], parts: 2) |> hd()
 
-    %JSONPath.Error{
-      type: :invalid_number,
-      expression: chunk,
-      message: "invalid number literal"
-    }
+    %JSONPath.Error{type: :invalid_number, expression: chunk, message: "invalid number literal"}
   end
 
   defp diagnose_unrecognized_primary(rest) do
@@ -604,10 +538,6 @@ defmodule JSONPath.SyntaxError do
   defp first_char(other), do: other
 
   defp error(message, expression \\ nil) do
-    %JSONPath.Error{
-      type: :invalid_expression,
-      expression: expression,
-      message: message
-    }
+    %JSONPath.Error{type: :invalid_expression, expression: expression, message: message}
   end
 end

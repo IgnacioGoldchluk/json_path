@@ -235,8 +235,7 @@ defmodule JSONPathTest do
   end
 
   describe "match function" do
-    test "supports non I-RegExp expressions with groups" do
-      # Not supported by RFC-9535, we honor Elixir regex for now
+    test "supports grouped expressions" do
       query = "$[?match(@, '(a)b+')]"
       root = ["aab", "abb", "ab", "a"]
 
@@ -339,8 +338,7 @@ defmodule JSONPathTest do
       query = "$[?match(@, '[a')]"
       document = ["a", "aa", "baaa", ""]
 
-      error_msg =
-        "invalid_pattern (invalid regex pattern: missing terminating ] for character class): [a"
+      error_msg = "invalid_pattern (invalid I-Regexp pattern: unexpected '[a'): [a"
 
       assert_raise JSONPath.Error, error_msg, fn -> JSONPath.values!(document, query) end
     end

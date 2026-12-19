@@ -2,7 +2,7 @@ defmodule JSONPath.Eval do
   @moduledoc false
 
   alias JSONPath.Eval.Slice
-  alias JSONPath.IRegexp
+  alias JSONPath.Pattern
 
   @operators [:eq, :neq, :gt, :gte, :lt, :lte]
   @node_false []
@@ -127,9 +127,18 @@ defmodule JSONPath.Eval do
 
   defp do_eval(root, current_node, {:function, f, [expr1, expr2]}, path)
        when f in [:match, :search] do
+    eval_regex_function(root, current_node, f, expr1, expr2, :rfc9485, path)
+  end
+
+  defp do_eval(root, current_node, {:function, f, [expr1, expr2], regex_format}, path)
+       when f in [:match, :search] do
+    eval_regex_function(root, current_node, f, expr1, expr2, regex_format, path)
+  end
+
+  defp eval_regex_function(root, current_node, f, expr1, expr2, regex_format, path) do
     with [string] when is_binary(string) <- evaluate(root, current_node, expr1, path) |> value(),
          [regex] <- evaluate(root, current_node, expr2, path) |> value(),
-         {:ok, pattern} <- compile_pattern(regex, f) do
+         {:ok, pattern} <- compile_pattern(regex, f, regex_format) do
       Regex.match?(pattern, string) |> to_node_boolean(path)
     else
       _ -> @node_false
@@ -217,9 +226,12 @@ defmodule JSONPath.Eval do
   @spec discard_nothing(list(node)) :: list(node)
   defp discard_nothing(results), do: Enum.reject(results, &(elem(&1, 0) == :nothing))
 
-  defp compile_pattern(%Regex{} = pattern, _mode), do: {:ok, pattern}
-  defp compile_pattern(pattern, mode) when is_binary(pattern), do: IRegexp.compile(pattern, mode)
-  defp compile_pattern(_, _mode), do: :error
+  defp compile_pattern(%Regex{} = pattern, _mode, _regex_format), do: {:ok, pattern}
+
+  defp compile_pattern(pattern, mode, regex_format) when is_binary(pattern),
+    do: Pattern.compile(pattern, mode, regex_format)
+
+  defp compile_pattern(_, _mode, _regex_format), do: :error
 
   defp value([]), do: []
   defp value([{val, _path}]), do: [val]

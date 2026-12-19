@@ -14,7 +14,7 @@ Add `json_path` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:json_path, "~> 0.4"}
+    {:json_path, "~> 0.5"}
   ]
 end
 ```

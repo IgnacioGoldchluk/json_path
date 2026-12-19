@@ -2,13 +2,13 @@ defmodule JSONPath.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/IgnacioGoldchluk/json_path"
-  @version "0.4.4"
+  @version "0.5.0"
 
   def project do
     [
       app: :json_path,
       version: @version,
-      elixir: "~> 1.16",
+      elixir: "~> 1.17",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),

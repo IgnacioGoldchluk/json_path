@@ -3,7 +3,7 @@ defmodule JSONPath.AST do
   AST parsing and representation of a JSONPath query expression
   """
 
-  alias JSONPath.{ABNF, IRegexp, SyntaxError}
+  alias JSONPath.{ABNF, Pattern, SyntaxError}
 
   @opaque t() :: tuple()
 
@@ -11,12 +11,14 @@ defmodule JSONPath.AST do
   @min_safe_int -(2 ** 53 - 1)
   @max_safe_int 2 ** 53 - 1
 
-  @spec parse(String.t()) :: {:ok, t()} | {:error, JSONPath.Error.t()}
-  def parse(query) when is_binary(query) do
+  @spec parse(String.t(), keyword()) :: {:ok, t()} | {:error, JSONPath.Error.t()}
+  def parse(query, opts \\ []) when is_binary(query) do
+    regex_format = Keyword.get(opts, :regex_format, :rfc9485)
+
     case ABNF.parse(query) do
       {:ok, [ast], "", _context, _line, _offset} ->
         with {:ok, ast} <- validate(ast) do
-          precompile_regexes(ast)
+          precompile_regexes(ast, regex_format)
         end
 
       {:ok, _partial, leftover, _context, _line, _offset} ->
@@ -27,17 +29,25 @@ defmodule JSONPath.AST do
     end
   end
 
-  defp precompile_regexes({:function, f, [arg, {:literal, regex}]})
+  defp precompile_regexes({:function, f, [arg, {:literal, regex}]}, regex_format)
        when f in [:match, :search] and is_binary(regex) do
-    with {:ok, compiled_arg} <- precompile_regexes(arg),
-         {:ok, pattern} <- IRegexp.compile(regex, f) do
+    with {:ok, compiled_arg} <- precompile_regexes(arg, regex_format),
+         {:ok, pattern} <- Pattern.compile(regex, f, regex_format) do
       {:ok, {:function, f, [compiled_arg, {:literal, pattern}]}}
     end
   end
 
-  defp precompile_regexes(list) when is_list(list) do
+  defp precompile_regexes({:function, f, [arg1, arg2]}, :pcre)
+       when f in [:match, :search] do
+    with {:ok, compiled_arg1} <- precompile_regexes(arg1, :pcre),
+         {:ok, compiled_arg2} <- precompile_regexes(arg2, :pcre) do
+      {:ok, {:function, f, [compiled_arg1, compiled_arg2], :pcre}}
+    end
+  end
+
+  defp precompile_regexes(list, regex_format) when is_list(list) do
     Enum.reduce_while(list, {:ok, []}, fn elem, {:ok, acc} ->
-      case precompile_regexes(elem) do
+      case precompile_regexes(elem, regex_format) do
         {:ok, updated} -> {:cont, {:ok, [updated | acc]}}
         {:error, _} = error -> {:halt, error}
       end
@@ -48,14 +58,14 @@ defmodule JSONPath.AST do
     end
   end
 
-  defp precompile_regexes(tuple) when is_tuple(tuple) do
-    case tuple |> Tuple.to_list() |> precompile_regexes() do
+  defp precompile_regexes(tuple, regex_format) when is_tuple(tuple) do
+    case tuple |> Tuple.to_list() |> precompile_regexes(regex_format) do
       {:ok, list} -> {:ok, List.to_tuple(list)}
       {:error, _} = error -> error
     end
   end
 
-  defp precompile_regexes(other), do: {:ok, other}
+  defp precompile_regexes(other, _regex_format), do: {:ok, other}
 
   defp validate(parsed_ast) do
     validations = [

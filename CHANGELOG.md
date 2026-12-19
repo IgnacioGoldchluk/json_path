@@ -2,7 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.5.0 [2026-12-19]
+This version introduces a full rewrite of the tokenizer to strictly match `RFC-9535` specifcation and replaces the default regular expression engine from Elixir's built-in Regex to [I-RegExp](https://www.rfc-editor.org/rfc/rfc9485.html).
+
+Versions `0.4` of this library were more permssive, allowing for syntax such as double negation (`!!`), redundant parentheses (`$[?(@.a)==1]`) and using Elixir's Regex engine rather than I-RegExp among others.
+
+The goal of this library is to provide **strict** RFC-9535 compliance and 100% passing rate of the [JSON Path Compliance Test Suite](https://github.com/jsonpath-standard/jsonpath-compliance-test-suite), which unfortunately means rejecting JSON Path queries that make sense logically but are considered illegal by the standard.
+
+### Changes
+- feat: add `:regex_format` option to `JSONPath.build/2`, `JSONPath.values/3`, `JSONPath.paths/3` and `JSONPath.value_paths/3`
 - remove deprecated `JSONPath.evaluate/3` and `JSONPath.evaluate!/3` functions
 - fix: conform to I-RegExp (RFC-9485) syntax
 - fix: return error when single-selector contains leading/trailing whitespaces in comparison, such as `"$[@[ 'a' ] == 1]`. Note that `$[  'a']` is valid, but the RFC-9535 is inconsistent in this regard and we have to honor the specification.

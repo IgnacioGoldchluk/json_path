@@ -343,4 +343,39 @@ defmodule JSONPathTest do
       assert_raise JSONPath.Error, error_msg, fn -> JSONPath.values!(document, query) end
     end
   end
+
+  describe "regex_format option" do
+    test "rfc9485 rejects PCRE-only tokens such as \\d+" do
+      query = "$[?match(@, '\\\\d+')]"
+
+      assert {:error, %JSONPath.Error{type: :invalid_pattern, expression: "\\d+"}} =
+               JSONPath.values(["123", "abc"], query, regex_format: :rfc9485)
+    end
+
+    test "pcre accepts PCRE-only tokens such as \\d+" do
+      query = "$[?match(@, '\\\\d+')]"
+
+      assert {:ok, ["123"]} ==
+               JSONPath.values(["123", "abc", "123a"], query, regex_format: :pcre)
+    end
+
+    test "search treats $ as literal in rfc9485 and as anchor in pcre" do
+      root = ["foo", "foo$", "barfoo", "foo$bar"]
+      query = "$[?search(@, 'foo$')]"
+
+      assert {:ok, ["foo$", "foo$bar"]} == JSONPath.values(root, query, regex_format: :rfc9485)
+      assert {:ok, ["foo", "barfoo"]} == JSONPath.values(root, query, regex_format: :pcre)
+    end
+
+    test "returns error when :regex_format is provided with a pre-built AST" do
+      {:ok, ast} = JSONPath.build("$[?match(@, '\\\\d+')]", regex_format: :pcre)
+      root = ["123", "abc"]
+
+      assert {:ok, ["123"]} == JSONPath.values(root, ast)
+
+      assert_raise ArgumentError, fn ->
+        JSONPath.values(root, ast, regex_format: :pcre)
+      end
+    end
+  end
 end

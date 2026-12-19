@@ -1,12 +1,35 @@
 defmodule JSONPath do
   @moduledoc """
   [RFC-9535](https://www.rfc-editor.org/rfc/rfc9535) compliant JSON Path evaluator.
+
+  ## On Regular Expressions
+  The regular expression flavor of JSON Path is I-RegExp, defined in [RFC-9485](https://www.rfc-editor.org/rfc/rfc9485.html).
+  The goal of I-RegExp is to be the simplest possible version of regular expressions, such that
+  JSON Path queries can yield the same result in any language implementation, regardless of the
+  Regular Expression engine used by the language stdlib.
+
+  The I-RegExp format is **not** a subset of Elixir's PCRE engine. For example, '^' and '$' are
+  treated as ordinary characters rather than anchors. This means that we cannot use Elixir's engine
+  for I-Regexp. At the same time, it is understandable that Elixir devs might want to make usage
+  of Elixir's Regex syntax and features that cannot be expressed using I-RegExp syntax.
+
+  To solve this problem and let developers choose between I-RegExp and Elixir's Regex,this library
+  provides developers with a `:regex_format` option:
+  The default behavior (`regex_format: :rfc9485`) provides **strict** RFC-9535 compliance, including
+  I-RegExp validation.
+  If you need RFC-9535 syntax compliance but you want to keep using Elixir's Regex syntax, pass
+  `regex_format: :pcre`.
   """
 
   alias JSONPath.{AST, Eval}
 
   @type json() :: nil | number() | String.t() | boolean() | [json()] | %{String.t() => json()}
   @type returning() :: :values | :paths | :values_and_paths
+  @type regex_format() :: :rfc9485 | :pcre
+  @type option() :: {:regex_format, regex_format()}
+  @type options() :: [option()]
+
+  @regex_formats [:rfc9485, :pcre]
 
   @doc """
   Builds a JSON Path query `t:JSONPath.AST.t/0`. Returns `{:ok, ast}` or
@@ -14,37 +37,58 @@ defmodule JSONPath do
 
   Prefer this function when running the same query multiple times, since building the query
   each time performs potentially expensive semantic checks.
+
+  ## Options
+
+    * `:regex_format` - Regular expression syntax used by `match` and `search` functions.
+      One of:
+        - `:rfc9485` - Strict [RFC-9485 I-Regexp](https://www.rfc-editor.org/rfc/rfc9485.html) (default)
+        - `:pcre` - Elxir/PCRE syntax.
   """
-  @spec build(String.t()) :: {:ok, JSONPath.AST.t()} | {:error, JSONPath.Error.t()}
-  def build(query) when is_binary(query) do
-    AST.parse(query)
+  @spec build(String.t(), options()) :: {:ok, JSONPath.AST.t()} | {:error, JSONPath.Error.t()}
+  def build(query, opts \\ []) when is_binary(query) and is_list(opts) do
+    AST.parse(query, regex_format: validate_regex_format!(opts))
   end
 
   @doc """
-  Same as `build/1` but raises in case of error
+  Same as `build/2` but raises in case of error
   """
-  @spec build!(String.t()) :: JSONPath.AST.t()
-  def build!(query) when is_binary(query) do
-    case build(query) do
+  @spec build!(String.t(), options()) :: JSONPath.AST.t()
+  def build!(query, opts \\ []) when is_binary(query) and is_list(opts) do
+    case build(query, opts) do
       {:ok, ast} -> ast
       {:error, %JSONPath.Error{} = e} -> raise e
     end
   end
 
-  defp run(document, query, returning) when is_binary(query) do
-    case build(query) do
+  defp run(document, query, returning, opts) when is_binary(query) and is_list(opts) do
+    case build(query, opts) do
       {:ok, ast} -> {:ok, Eval.evaluate(document, ast) |> keep(returning)}
       error -> error
     end
   end
 
-  defp run(document, query, returning) do
+  defp run(document, query, returning, opts) when is_list(opts) do
+    if Keyword.has_key?(opts, :regex_format) do
+      raise ArgumentError, ":regex_format cannot be specified along pre-built AST"
+    end
+
     {:ok, Eval.evaluate(document, query) |> keep(returning)}
+  end
+
+  defp validate_regex_format!(opts) do
+    case Keyword.fetch(opts, :regex_format) do
+      :error -> :rfc9485
+      {:ok, format} when format in @regex_formats -> format
+      {:ok, f} -> raise ArgumentError, "invalid :regexp_format #{inspect(f)}"
+    end
   end
 
   @doc """
   Evaluates a JSON value against the given query string or parsed AST. Returns a result
   tuple containing the list of matching node values.
+
+  See `build/2` for supported options.
 
   ## Examples
       iex> JSONPath.values(["aba", "bbab", "bab"], "$[?match(@, 'b.b')]")
@@ -65,11 +109,12 @@ defmodule JSONPath do
       }
   """
   @doc since: "0.4.0"
-  @spec values(json(), String.t() | AST.t()) :: {:ok, [json()]} | {:error, JSONPath.Error.t()}
-  def values(document, query), do: run(document, query, :values)
+  @spec values(json(), String.t() | AST.t(), options()) ::
+          {:ok, [json()]} | {:error, JSONPath.Error.t()}
+  def values(document, query, opts \\ []), do: run(document, query, :values, opts)
 
   @doc """
-  Same as `values/2` but returns the list of nodes values or raises an error
+  Same as `values/3` but returns the list of nodes values or raises an error
 
   ## Examples
 
@@ -77,9 +122,9 @@ defmodule JSONPath do
       [3, 4]
   """
   @doc since: "0.4.0"
-  @spec values!(json(), String.t() | AST.t()) :: [json()]
-  def values!(document, query) do
-    case values(document, query) do
+  @spec values!(json(), String.t() | AST.t(), options()) :: [json()]
+  def values!(document, query, opts \\ []) do
+    case values(document, query, opts) do
       {:ok, results} -> results
       {:error, exc} -> raise exc
     end
@@ -89,6 +134,8 @@ defmodule JSONPath do
   Evaluates a JSON value against the given query string or parsed AST. Returns a result
   tuple containing the list of [normalized paths](https://www.rfc-editor.org/info/rfc9535/#name-normalized-paths)
 
+  See `build/2` for supported options.
+
   ## Examples
       iex> JSONPath.paths(["aba", "bbab", "bab"], "$[?match(@, 'b.b')]")
       {:ok, ["$[2]"]}
@@ -96,21 +143,22 @@ defmodule JSONPath do
       iex> JSONPath.paths(%{"foo" => ["a", "b", "c", "d"]}, "$.foo[::-1]")
       {:ok, ["$['foo'][3]", "$['foo'][2]", "$['foo'][1]", "$['foo'][0]"]}
   """
-  @spec paths(json(), String.t() | AST.t()) :: {:ok, [String.t()]} | {:error, JSONPath.Error.t()}
+  @spec paths(json(), String.t() | AST.t(), options()) ::
+          {:ok, [String.t()]} | {:error, JSONPath.Error.t()}
   @doc since: "0.4.0"
-  def paths(document, query), do: run(document, query, :paths)
+  def paths(document, query, opts \\ []), do: run(document, query, :paths, opts)
 
   @doc """
-  Same as `paths/2` but returns the list of normalized paths or raises an error
+  Same as `paths/3` but returns the list of normalized paths or raises an error
 
   ## Examples
       iex> JSONPath.paths!(["aba", "bbab", "bab"], "$[?match(@, 'b.b')]")
       ["$[2]"]
   """
   @doc since: "0.4.0"
-  @spec paths!(json(), String.t() | AST.t()) :: [String.t()]
-  def paths!(document, query) do
-    case paths(document, query) do
+  @spec paths!(json(), String.t() | AST.t(), options()) :: [String.t()]
+  def paths!(document, query, opts \\ []) do
+    case paths(document, query, opts) do
       {:ok, results} -> results
       {:error, exc} -> raise exc
     end
@@ -120,17 +168,19 @@ defmodule JSONPath do
   Evaluates a JSON value against the given query string or parsed AST. Returns a
   result tuple containing two-element tuples of `{node_value, normalized_path}`
 
+  See `build/2` for supported options.
+
   ## Examples
       iex> JSONPath.value_paths(["aba", "bbab", "bab"], "$[?match(@, 'b.b')]")
       {:ok, [{"bab", "$[2]"}]}
   """
-  @spec value_paths(json(), String.t() | AST.t()) ::
+  @spec value_paths(json(), String.t() | AST.t(), options()) ::
           {:ok, [{json(), String.t()}]} | {:error, JSONPath.Error.t()}
   @doc since: "0.4.0"
-  def value_paths(document, query), do: run(document, query, :values_and_paths)
+  def value_paths(document, query, opts \\ []), do: run(document, query, :values_and_paths, opts)
 
   @doc """
-  Same as `value_paths/2` but returns the list of two-element tuple `{node_value, normalized_path}`
+  Same as `value_paths/3` but returns the list of two-element tuple `{node_value, normalized_path}`
   or raises an error
 
   ## Examples
@@ -138,9 +188,9 @@ defmodule JSONPath do
       [{"bab", "$[2]"}]
   """
   @doc since: "0.4.0"
-  @spec value_paths!(json(), String.t() | AST.t()) :: [{json(), String.t()}]
-  def value_paths!(document, query) do
-    case value_paths(document, query) do
+  @spec value_paths!(json(), String.t() | AST.t(), options()) :: [{json(), String.t()}]
+  def value_paths!(document, query, opts \\ []) do
+    case value_paths(document, query, opts) do
       {:ok, results} -> results
       {:error, exc} -> raise exc
     end

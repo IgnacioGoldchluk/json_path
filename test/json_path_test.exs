@@ -367,7 +367,7 @@ defmodule JSONPathTest do
       assert {:ok, ["foo", "barfoo"]} == JSONPath.values(root, query, regex_format: :pcre)
     end
 
-    test "returns error when :regex_format is provided with a pre-built AST" do
+    test "raises ArgumentError when :regex_format is provided with a pre-built AST" do
       {:ok, ast} = JSONPath.build("$[?match(@, '\\\\d+')]", regex_format: :pcre)
       root = ["123", "abc"]
 

@@ -9,11 +9,12 @@ defmodule JSONPath do
   Regular Expression engine used by the language stdlib.
 
   The I-RegExp format is **not** a subset of Elixir's PCRE engine. For example, '^' and '$' are
-  treated as ordinary characters rather than anchors. This means that we cannot use Elixir's engine
-  for I-Regexp. At the same time, it is understandable that Elixir devs might want to make usage
-  of Elixir's Regex syntax and features that cannot be expressed using I-RegExp syntax.
+  treated as ordinary characters rather than anchors. This means that we cannot pass patterns
+  directly to Elixir's Regex engine for I-RegExp. At the same time, it is understandable that
+  Elixir devs might want to make usage of Elixir's Regex syntax and features that cannot be
+  expressed using I-RegExp syntax.
 
-  To solve this problem and let developers choose between I-RegExp and Elixir's Regex,this library
+  To solve this problem and let developers choose between I-RegExp and Elixir's Regex, this library
   provides developers with a `:regex_format` option:
   The default behavior (`regex_format: :rfc9485`) provides **strict** RFC-9535 compliance, including
   I-RegExp validation.
@@ -42,8 +43,8 @@ defmodule JSONPath do
 
     * `:regex_format` - Regular expression syntax used by `match` and `search` functions.
       One of:
-        - `:rfc9485` - Strict [RFC-9485 I-Regexp](https://www.rfc-editor.org/rfc/rfc9485.html) (default)
-        - `:pcre` - Elxir/PCRE syntax.
+        - `:rfc9485` - Strict [RFC-9485 I-RegExp](https://www.rfc-editor.org/rfc/rfc9485.html) (default)
+        - `:pcre` - Elixir/PCRE syntax.
   """
   @spec build(String.t(), options()) :: {:ok, JSONPath.AST.t()} | {:error, JSONPath.Error.t()}
   def build(query, opts \\ []) when is_binary(query) and is_list(opts) do
@@ -70,7 +71,7 @@ defmodule JSONPath do
 
   defp run(document, query, returning, opts) when is_list(opts) do
     if Keyword.has_key?(opts, :regex_format) do
-      raise ArgumentError, ":regex_format cannot be specified along pre-built AST"
+      raise ArgumentError, ":regex_format cannot be specified with a pre-built AST"
     end
 
     {:ok, Eval.evaluate(document, query) |> keep(returning)}
@@ -80,7 +81,7 @@ defmodule JSONPath do
     case Keyword.fetch(opts, :regex_format) do
       :error -> :rfc9485
       {:ok, format} when format in @regex_formats -> format
-      {:ok, f} -> raise ArgumentError, "invalid :regexp_format #{inspect(f)}"
+      {:ok, f} -> raise ArgumentError, "invalid :regex_format #{inspect(f)}"
     end
   end
 

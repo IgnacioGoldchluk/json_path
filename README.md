@@ -79,3 +79,4 @@ iex(5)> JSONPath.value_paths(root, query)
 ## Notes and considerations
 - JSONPath always returns a list of nodes, as specified by RFC-9535, even for expressions that could return at most one element such as `$.x`.
 - Atom keys are not supported.
+- Regular expressions in `match` and `search` use [I-RegExp (RFC-9485)](https://www.rfc-editor.org/rfc/rfc9485.html) by default. Pass `regex_format: :pcre` to use Elixir/PCRE syntax instead — see the [`JSONPath` module documentation](https://hexdocs.pm/json_path/JSONPath.html#module-on-regular-expressions) for details.

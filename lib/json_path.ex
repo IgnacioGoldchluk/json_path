@@ -31,20 +31,6 @@ defmodule JSONPath do
     end
   end
 
-  @doc """
-  Evaluates a JSON value against the given query string or parsed AST. Returns an
-  `{:ok, results}` or `{:error, JSONPath.Error.t()}` tuple.
-
-  The `results` type is controlled by the `returning` argument:
-  - `:values` - List of node values. This is the default behavior
-  - `:paths` - List of [normalized paths](https://www.rfc-editor.org/info/rfc9535/#name-normalized-paths)
-  - `:values_and_paths` - List of tuples `{value, normalized_path}`
-  """
-  @spec evaluate(json(), String.t() | AST.t(), returning()) ::
-          {:ok, list(json())} | {:error, JSONPath.Error.t()}
-  @deprecated "Use one of JSONPath.values/2, JSONPath.paths/2 or JSONPath.value_paths/2"
-  def evaluate(document, query, returning \\ :values), do: run(document, query, returning)
-
   defp run(document, query, returning) when is_binary(query) do
     case build(query) do
       {:ok, ast} -> {:ok, Eval.evaluate(document, ast) |> keep(returning)}
@@ -157,20 +143,6 @@ defmodule JSONPath do
     case value_paths(document, query) do
       {:ok, results} -> results
       {:error, exc} -> raise exc
-    end
-  end
-
-  @doc """
-  Same as `evaluate/2` but raises in case of error
-  """
-  @deprecated "Use one of JSONPath.values!/2, JSONPath.paths!/2 or JSONPath.value_paths!/2"
-  @spec evaluate!(json(), String.t() | AST.t(), returning()) :: list(json())
-  def evaluate!(document, query, returning \\ :values)
-
-  def evaluate!(document, query, returning) do
-    case evaluate(document, query, returning) do
-      {:ok, result} -> result
-      {:error, %JSONPath.Error{} = e} -> raise e
     end
   end
 

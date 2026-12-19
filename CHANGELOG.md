@@ -3,6 +3,7 @@
 All notable changes to this project will be documented in this file.
 
 ## Unreleased
+- remove deprecated `JSONPath.evaluate/3` and `JSONPath.evaluate!/3` functions
 - fix: conform to I-RegExp (RFC-9485) syntax
 - fix: return error when single-selector contains leading/trailing whitespaces in comparison, such as `"$[@[ 'a' ] == 1]`. Note that `$[  'a']` is valid, but the RFC-9535 is inconsistent in this regard and we have to honor the specification.
 - fix: return error for double negation `!!`

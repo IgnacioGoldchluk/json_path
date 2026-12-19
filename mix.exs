@@ -2,13 +2,14 @@ defmodule JSONPath.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/IgnacioGoldchluk/json_path"
-  @version "0.4.4"
+  @version "0.5.0"
 
   def project do
     [
       app: :json_path,
       version: @version,
-      elixir: "~> 1.16",
+      elixir: "~> 1.17",
+      elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
@@ -28,6 +29,9 @@ defmodule JSONPath.MixProject do
     ]
   end
 
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_), do: ["lib"]
+
   defp docs do
     [
       main: "JSONPath",
@@ -37,6 +41,7 @@ defmodule JSONPath.MixProject do
 
   defp deps do
     [
+      {:abnf_parsec, "~> 2.0", runtime: false},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false, warn_if_outdated: true},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false}
     ]

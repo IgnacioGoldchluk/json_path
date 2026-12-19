@@ -14,7 +14,7 @@ Add `json_path` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:json_path, "~> 0.4"}
+    {:json_path, "~> 0.5"}
   ]
 end
 ```
@@ -79,4 +79,4 @@ iex(5)> JSONPath.value_paths(root, query)
 ## Notes and considerations
 - JSONPath always returns a list of nodes, as specified by RFC-9535, even for expressions that could return at most one element such as `$.x`.
 - Atom keys are not supported.
-- JSON Path expects [I-RegExp](https://www.rfc-editor.org/info/rfc9485/) style regular expressions, which are a limited version of regular expressions made to be compatible and easy to implement in most languages. This library instead allows for any Elixir-valid regular expression.
+- Regular expressions in `match` and `search` use [I-RegExp (RFC-9485)](https://www.rfc-editor.org/rfc/rfc9485.html) by default. Pass `regex_format: :pcre` to use Elixir/PCRE syntax instead — see the [`JSONPath` module documentation](https://hexdocs.pm/json_path/JSONPath.html#module-on-regular-expressions) for details.

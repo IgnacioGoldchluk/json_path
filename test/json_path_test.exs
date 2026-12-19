@@ -5,19 +5,24 @@ defmodule JSONPathTest do
 
   describe "malformed queries" do
     for {query, message, expression} <- [
-          {"", "must start with '$", nil},
+          {"", "must start with '$'", nil},
+          {" $", "leading whitespace is not allowed", " $"},
+          {"$ ", "trailing whitespace is not allowed", " "},
           {"$1", "unexpected token after the query", "1"},
           {"$*", "unexpected token after the query", "*"},
           {"$$", "unexpected token after the query", "$"},
-          {"$.a.length()", "unexpected token after the query", "("},
+          {"$.a.length()", "unexpected token after the query", "()"},
           {"$[*", "unterminated selector, expected ']'", nil},
-          {"$[*:", "expected ',' or ']' after a selector", "::1"},
+          {"$[*:", "expected ',' or ']' after a selector", ":"},
           {"$[?", "unterminated filter expression", nil},
           {"$[?]", "expected a literal, a query, a function or '(' in filter", "]"},
           {"$[?(@.x==1]", "expected ')'", "]"},
           {"$[?@.x==(1", "unterminated parenthesis, expected ')'", nil},
-          {"$[?match(@ == 1]", "expected ',' or ')' in function arguments", "]"},
-          {"$[?length(@.a > 1", "unterminated function call, expected ')'", nil}
+          {"$[?match(@ == 1]", "expected ',' or ')' in function arguments", "== 1]"},
+          {"$[?length(@.a > 1", "unterminated function call, expected ')'", nil},
+          {"$['unterminated", "unterminated string literal", nil},
+          {"$[1:2:3:4]", "invalid slice format", "1:2:3:4"},
+          {"$[?!!@.a]", "invalid double negation '!!'", "!!"}
         ] do
       test "return invalid_expression error for #{query}" do
         query = unquote(query)
@@ -35,8 +40,53 @@ defmodule JSONPathTest do
     end
 
     test "a shorthand name with a character it may not contain is an error" do
-      assert {:error, %JSONPath.Error{type: :invalid_number}} = JSONPath.build("$.first-name")
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_expression,
+                expression: "-name",
+                message: "unexpected token after the query"
+              }} == JSONPath.build("$.first-name")
+
       assert {:ok, _} = JSONPath.build("$['first-name']")
+    end
+
+    test "returns invalid_unicode error for unescaped control chars and bad surrogates" do
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_unicode,
+                expression: "\b",
+                message: "control character must be escaped"
+              }} == JSONPath.build("$[\"\b\"]")
+
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_unicode,
+                expression: "\\uD800",
+                message: "unpaired high surrogate escape"
+              }} == JSONPath.build("$[\"\\uD800\"]")
+    end
+
+    test "returns invalid_number error for malformed numbers and slices" do
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_number,
+                expression: ":+1:",
+                message: "unnecessary '+' in slice"
+              }} == JSONPath.build("$[:+1:]")
+
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_number,
+                expression: "-0",
+                message: "negative zero is not allowed as index"
+              }} == JSONPath.build("$[-0]")
+
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_number,
+                expression: ".e1",
+                message: "invalid number literal"
+              }} == JSONPath.build("$[?@.a==1.e1]")
     end
   end
 
@@ -58,7 +108,7 @@ defmodule JSONPathTest do
 
     test "ordinal comparisons are invalid for multiple value queries" do
       error = %JSONPath.Error{
-        expression: "@[?($)] > 1",
+        expression: "@[?$]",
         message: "comparison operator requires single value queries",
         type: :invalid_expression
       }
@@ -185,8 +235,7 @@ defmodule JSONPathTest do
   end
 
   describe "match function" do
-    test "supports non I-RegExp expressions with groups" do
-      # Not supported by RFC-9535, we honor Elixir regex for now
+    test "supports grouped expressions" do
       query = "$[?match(@, '(a)b+')]"
       root = ["aab", "abb", "ab", "a"]
 
@@ -289,10 +338,44 @@ defmodule JSONPathTest do
       query = "$[?match(@, '[a')]"
       document = ["a", "aa", "baaa", ""]
 
-      error_msg =
-        "invalid_pattern (invalid regex pattern: missing terminating ] for character class): [a"
+      error_msg = "invalid_pattern (invalid I-Regexp pattern: unexpected '[a'): [a"
 
       assert_raise JSONPath.Error, error_msg, fn -> JSONPath.values!(document, query) end
+    end
+  end
+
+  describe "regex_format option" do
+    test "rfc9485 rejects PCRE-only tokens such as \\d+" do
+      query = "$[?match(@, '\\\\d+')]"
+
+      assert {:error, %JSONPath.Error{type: :invalid_pattern, expression: "\\d+"}} =
+               JSONPath.values(["123", "abc"], query, regex_format: :rfc9485)
+    end
+
+    test "pcre accepts PCRE-only tokens such as \\d+" do
+      query = "$[?match(@, '\\\\d+')]"
+
+      assert {:ok, ["123"]} ==
+               JSONPath.values(["123", "abc", "123a"], query, regex_format: :pcre)
+    end
+
+    test "search treats $ as literal in rfc9485 and as anchor in pcre" do
+      root = ["foo", "foo$", "barfoo", "foo$bar"]
+      query = "$[?search(@, 'foo$')]"
+
+      assert {:ok, ["foo$", "foo$bar"]} == JSONPath.values(root, query, regex_format: :rfc9485)
+      assert {:ok, ["foo", "barfoo"]} == JSONPath.values(root, query, regex_format: :pcre)
+    end
+
+    test "raises ArgumentError when :regex_format is provided with a pre-built AST" do
+      {:ok, ast} = JSONPath.build("$[?match(@, '\\\\d+')]", regex_format: :pcre)
+      root = ["123", "abc"]
+
+      assert {:ok, ["123"]} == JSONPath.values(root, ast)
+
+      assert_raise ArgumentError, fn ->
+        JSONPath.values(root, ast, regex_format: :pcre)
+      end
     end
   end
 end

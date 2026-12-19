@@ -1,24 +1,21 @@
 defmodule JSONPath.ASTTest do
   use ExUnit.Case
 
-  alias JSONPath.{AST, Tokenizer}
+  alias JSONPath.AST
 
   defp matches_ast(query, ast) do
-    {:ok, tokens} = Tokenizer.tokenize(query)
-    assert {:ok, ast} == AST.parse(tokens)
+    assert {:ok, ast} == AST.parse(query)
   end
 
   describe "parse/1" do
     test "combined non-singular query in filter" do
       query = "$[?@.a[*].a==0]"
-      {:ok, tokens} = Tokenizer.tokenize(query)
-      assert {:error, _} = AST.parse(tokens)
+      assert {:error, _} = AST.parse(query)
     end
 
     test "multiple value query returns error" do
       query = "$[?@[1,2] == 1]"
-      {:ok, tokens} = Tokenizer.tokenize(query)
-      assert {:error, _} = AST.parse(tokens)
+      assert {:error, _} = AST.parse(query)
     end
 
     test "parses empty root" do
@@ -130,8 +127,7 @@ defmodule JSONPath.ASTTest do
     test "precompiles literal regex in search and match when possible" do
       query = "$[?search(@.x, 'foo'), ?match(@.y, 'bar')]"
 
-      {:ok, tokens} = Tokenizer.tokenize(query)
-      {:ok, ast} = AST.parse(tokens)
+      {:ok, ast} = AST.parse(query)
 
       {:selectors, :root,
        [
@@ -145,8 +141,8 @@ defmodule JSONPath.ASTTest do
 
       assert is_struct(pattern1, Regex)
       assert is_struct(pattern2, Regex)
-      assert Regex.source(pattern1) == "(*ANYCRLF)foo"
-      assert Regex.source(pattern2) == "(*ANYCRLF)bar"
+      assert Regex.source(pattern1) == "foo"
+      assert Regex.source(pattern2) == "\\A(?:bar)\\z"
       assert :unicode in Regex.opts(pattern1)
       assert :unicode in Regex.opts(pattern2)
     end
@@ -156,12 +152,11 @@ defmodule JSONPath.ASTTest do
 
       expected_error = %JSONPath.Error{
         expression: "*a",
-        message: "invalid regex pattern: quantifier does not follow a repeatable item",
+        message: "invalid I-Regexp pattern: unexpected '*a'",
         type: :invalid_pattern
       }
 
-      {:ok, tokens} = Tokenizer.tokenize(query)
-      assert {:error, expected_error} == AST.parse(tokens)
+      assert {:error, expected_error} == AST.parse(query)
     end
 
     test "functions with multiple arguments" do
@@ -181,6 +176,45 @@ defmodule JSONPath.ASTTest do
       }
 
       matches_ast(query, expected)
+    end
+
+    test "decodes surrogate pairs and unicode shorthands" do
+      matches_ast("$['\\uD834\\uDD1E']", {:selectors, :root, [{:property, "𝄞"}]})
+      matches_ast("$.☺", {:selectors, :root, [{:property, "☺"}]})
+    end
+
+    test "rejects unknown functions without leaking atoms" do
+      assert {:error,
+              %JSONPath.Error{
+                type: :invalid_expression,
+                expression: "nonexistent_fn",
+                message: "unknown function 'nonexistent_fn'"
+              }} == AST.parse("$[?nonexistent_fn(@)]")
+    end
+
+    test "rejects out-of-range slice bounds" do
+      assert {:error, %JSONPath.Error{type: :invalid_number}} =
+               AST.parse("$[9007199254740992::]")
+
+      assert {:error, %JSONPath.Error{type: :invalid_number}} =
+               AST.parse("$[:-9007199254740992:]")
+
+      assert {:error, %JSONPath.Error{type: :invalid_number}} =
+               AST.parse("$[::9007199254740992]")
+    end
+
+    test "rejects negated value-type functions and invalid argument types" do
+      assert {:error, %JSONPath.Error{type: :invalid_expression}} = AST.parse("$[?!length(@)]")
+
+      assert {:error, %JSONPath.Error{type: :unexpected_argument}} =
+               AST.parse("$[?value(1) == 1]")
+
+      assert {:error, %JSONPath.Error{type: :unexpected_argument}} =
+               AST.parse("$[?match(@.*, 'a')]")
+    end
+
+    test "rejects overflowing floating point literals" do
+      assert {:error, %JSONPath.Error{type: :invalid_number}} = AST.parse("$[?@ == 1e1000]")
     end
   end
 end
